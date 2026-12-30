@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blue calculator</title>
+<meta name="claude:search" content="A simple calculator for everyday sums: add, subtract, multiply, divide, percent and sign change. A person taps the keys or types on the keyboard and reads the result on the display. Flat light blue design with slightly darker blue buttons, built with React. Also known as a basic or pocket calculator.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light;--bg:#d9eefc;--key:#a9d6f5;--key-on:#97caee;--op:#7fbdea;--op-on:#6aafe1;--eq:#1f74b8;--eq-on:#18639f;--ink:#0c3553;--soft:#2f6288}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Rubik,system-ui,sans-serif}
+#root{min-height:100%;display:grid;place-items:center;padding:16px}
+.calc{width:100%;max-width:360px}
+.screen{padding:8px 8px 20px;text-align:right;font-variant-numeric:tabular-nums}
+.sum{min-height:28px;font-size:18px;color:var(--soft);overflow-wrap:anywhere}
+.value{height:68px;line-height:68px;white-space:nowrap}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+button{height:clamp(52px,11vh,76px);border:0;border-radius:14px;background:var(--key);color:var(--ink);font:400 26px Rubik,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:hover,button:active{background:var(--key-on)}
+button.op{background:var(--op)}
+button.op:hover,button.op:active{background:var(--op-on)}
+button.op[aria-pressed=true]{background:var(--ink);color:#fff}
+button.eq{background:var(--eq);color:#fff}
+button.eq:hover,button.eq:active{background:var(--eq-on)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="root">Loading calculator…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+{
+// --- Calculator logic (pure, no React) ---
+const START = { cur: '0', prev: null, op: null, fresh: true, last: null, sum: '' };
+const MAX_DIGITS = 12;
+
+const compute = (a, op, b) =>
+  op === '+' ? a + b : op === '−' ? a - b : op === '×' ? a * b : a / b;
+
+// Rounding to 12 significant digits hides float noise such as 0.1 + 0.2
+const toText = n => Number.isFinite(n) ? String(Number(n.toPrecision(MAX_DIGITS)) || 0) : 'Error';
+
+const show = t => {
+  if (t === 'Error' || t.includes('e')) return t.replace('-', '−');
+  const [whole, dec] = t.replace('-', '').split('.');
+  return (t[0] === '-' ? '−' : '') + whole.replace(/\B(?=(\d{3})+$)/g, ',') + (dec === undefined ? '' : '.' + dec);
+};
+
+function reduce(s, key) {
+  if (key === 'AC') return START;
+  if (s.cur === 'Error') s = START;
+
+  if (/^[0-9.]$/.test(key)) {
+    const base = s.fresh ? '0' : s.cur;
+    const next = { ...s, fresh: false, sum: s.op ? s.sum : '' };
+    if (key === '.') return { ...next, cur: base.includes('.') ? base : base + '.' };
+    if (base.replace(/\D/g, '').length >= MAX_DIGITS) return s;
+    return { ...next, cur: base === '0' ? key : base === '-0' ? '-' + key : base + key };
+  }
+
+  const n = Number(s.cur);
+  switch (key) {
+    case '⌫': {
+      if (s.fresh) return s;
+      const cut = s.cur.slice(0, -1);
+      return { ...s, cur: cut === '' || cut === '-' ? '0' : cut };
+    }
+    case '±': {
+      // Right after an operator, start a new negative number
+      if (s.fresh && s.op) return { ...s, cur: '-0', fresh: false };
+      return { ...s, cur: s.cur[0] === '-' ? s.cur.slice(1) : '-' + s.cur, sum: s.op ? s.sum : '' };
+    }
+    case '%': {
+      // 200 + 10% means 10% of 200; otherwise divide by 100
+      const v = s.op === '+' || s.op === '−' ? s.prev * n / 100 : n / 100;
+      return { ...s, cur: toText(v), fresh: !s.op, sum: s.op ? s.sum : '' };
+    }
+    case '=': {
+      const op = s.op || s.last?.op;
+      if (!op) return s;
+      const a = s.op ? s.prev : n;
+      const b = s.op ? n : s.last.b;
+      return { ...START, cur: toText(compute(a, op, b)), last: { op, b },
+        sum: `${show(toText(a))} ${op} ${show(toText(b))} =` };
+    }
+    default: { // + − × ÷
+      const cur = s.op && !s.fresh ? toText(compute(s.prev, s.op, n)) : toText(n);
+      if (cur === 'Error') return { ...START, cur };
+      return { cur, prev: Number(cur), op: key, fresh: true, last: null, sum: `${show(cur)} ${key}` };
+    }
+  }
+}
+
+// --- React UI ---
+const { useReducer, useEffect, createElement: h } = React;
+
+const KEYS = ['AC', '±', '%', '÷', '7', '8', '9', '×', '4', '5', '6', '−', '1', '2', '3', '+', '0', '.', '⌫', '='];
+const NAMES = { AC: 'All clear', '±': 'Change sign', '%': 'Percent', '÷': 'Divide', '×': 'Multiply', '−': 'Subtract', '+': 'Add', '.': 'Decimal point', '⌫': 'Backspace', '=': 'Equals' };
+const TYPED = { '/': '÷', '*': '×', '-': '−', ',': '.', Enter: '=', Backspace: '⌫', Escape: 'AC', Delete: 'AC' };
+
+function Key({ label, active, onPress }) {
+  const isOp = '÷×−+'.includes(label);
+  return h('button', {
+    type: 'button',
+    className: label === '=' ? 'eq' : isOp ? 'op' : undefined,
+    'aria-label': NAMES[label],
+    'aria-pressed': isOp ? active : undefined,
+    onMouseDown: e => e.preventDefault(), // keeps Enter free for "="
+    onClick: () => onPress(label)
+  }, label);
+}
+
+function Calculator({ initial }) {
+  const [state, press] = useReducer(reduce, initial);
+
+  useEffect(() => {
+    const onKey = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
+      const key = TYPED[e.key] || e.key;
+      if (!KEYS.includes(key)) return;
+      e.preventDefault();
+      press(key);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+
+  // Keeps the current sum if the page is updated while open
+  useEffect(() => { window.claude?.hot?.snapshot(() => state); }, [state]);
+
+  const text = show(state.cur);
+  const size = Math.min(56, 540 / text.length);
+
+  return h('main', { className: 'calc', 'aria-label': 'Calculator' },
+    h('div', { className: 'screen' },
+      h('div', { className: 'sum' }, state.sum),
+      h('div', { className: 'value', role: 'status', style: { fontSize: size } }, text)),
+    h('div', { className: 'keys' },
+      KEYS.map(k => h(Key, { key: k, label: k, active: state.op === k && state.fresh, onPress: press }))));
+}
+
+const start = saved => ReactDOM.createRoot(document.getElementById('root'))
+  .render(h(Calculator, { initial: { ...START, ...saved } }));
+const hot = window.claude?.hot;
+hot?.ready ? hot.ready(start) : start(hot?.data);
+}
+</script>
+</body>
+</html>
+
